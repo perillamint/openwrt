@@ -1,0 +1,26 @@
+#!/bin/sh
+#
+# Copyright (C) 2026 OpenWrt.org
+#
+
+. /lib/functions/uci-defaults.sh
+
+board=$(board_name)
+
+board_config_update
+
+case "$board" in
+iptime,ring-be3600plus)
+	# sys LED: solid on once the system is up (stock behaviour; the
+	# bootloader lights it before the kernel takes over).
+	ucidef_set_led_default "sys" "sys" "white:status" "1"
+	# internet LAN LED: stock lights it with a WAN link or any associated
+	# mesh client.  Without easymesh we approximate with the LAN netdev.
+	ucidef_set_led_netdev "lan" "lan" "blue:lan" "eth1" \
+		"link tx rx"
+	;;
+esac
+
+board_config_flush
+
+exit 0

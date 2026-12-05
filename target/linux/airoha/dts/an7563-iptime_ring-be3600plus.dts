@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+/dts-v1/;
+
+/*
+ * ipTIME Ring-BE3600Plus.
+ *
+ * LEDs and buttons reverse-engineered from the stock firmware's board
+ * descriptor (opt/efm/default/var/run/si/hw, parsed by libsysinfo get_hw()):
+ *
+ *   board.led.sys[0].num=21  active=0  -> sys LED, active-low
+ *   board.led.sys[1].num=22  active=1  -> internet LED, active-high
+ *   board.gpio.reset_bt.num=0   active=0 -> reset button, active-low
+ *   board.gpio.wps_bt.num=5     active=0 -> WPS button, active-low
+ *
+ * Cross-checked against the stock U-Boot boot log ("Turned on LEDS: 21",
+ * turn_on_leds=0x15) and the stock env (sys_led_gpio=15, active_high_leds=16,
+ * both hex).  The stock userspace drives them through gpioctld: sys solid-on
+ * when up, internet on with WAN link or any associated mesh client, slow/fast
+ * blink while waiting/connecting.
+ */
+
+/* ATF / BL31 resident area set up by the bootloader. */
+/memreserve/ 0x80000000 0x88000;
+
+#include <dt-bindings/leds/common.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include "an7563.dtsi"
+
+/ {
+	model = "ipTIME Ring-BE3600Plus";
+	compatible = "iptime,ring-be3600plus", "airoha,an7563", "airoha,en7581";
+
+	aliases {
+		led-boot = &led_sys;
+		led-failsafe = &led_sys;
+		led-running = &led_internet;
+		led-upgrade = &led_internet;
+		serial0 = &uart1;
+	};
+
+	chosen {
+		bootargs = "console=ttyS0,115200 earlycon";
+		stdout-path = "serial0:115200n8";
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x20000000>;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led_sys: led-sys {
+			color = <LED_COLOR_ID_WHITE>;
+			function = LED_FUNCTION_STATUS;
+			gpios = <&an7563_pinctrl 21 GPIO_ACTIVE_LOW>;
+			default-state = "on";
+		};
+
+		led_internet: led-internet {
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_WLAN;
+			gpios = <&an7563_pinctrl 22 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	keys {
+		compatible = "gpio-keys-polled";
+		poll-interval = <100>;
+
+		button-reset {
+			label = "reset";
+			linux,code = <KEY_RESTART>;
+			gpios = <&an7563_pinctrl 0 GPIO_ACTIVE_LOW>;
+			debounce-interval = <100>;
+		};
+
+		button-wps {
+			label = "wps";
+			linux,code = <KEY_WPS_BUTTON>;
+			gpios = <&an7563_pinctrl 5 GPIO_ACTIVE_LOW>;
+			debounce-interval = <100>;
+		};
+	};
+
+	/* The AN7552 NPU path is disabled for now: with the npu node wired
+	 * up (phandles + reserved memory) the mt7996e probe stalls, while
+	 * Wi-Fi runs fine CPU-only -- the same call the BE3600plus port
+	 * made for its MT7990.  The 25 MiB of NPU reserved memory
+	 * (npu-firmware 3 MiB + npu-pkt 22 MiB) comes back with that work.
+	 */
+
+};
+
+&an7563_pinctrl {
+	gpio-ranges = <&an7563_pinctrl 0 0 28>;
+};
+
+&eth {
+	status = "okay";
+};
+
+// Ethernet PHY (which connected to gdm2) MDIO is connected on gdm1
+// So, it needs gdm1 although it is not wired in real hardware
+&gdm1 {
+	status = "okay";
+};
+
+&switch {
+	status = "okay";
+};
+
+&gsw_mdio {
+	en8811h: ethernet-phy@f {
+		compatible = "ethernet-phy-id03a2.a411";
+		reg = <15>;
+
+		reset-gpios = <&an7563_pinctrl 13 GPIO_ACTIVE_LOW>;
+		reset-assert-us = <10000>;
+		reset-deassert-us = <20000>;
+	};
+};
+
+// Ethernet PHY wired into this
+&gdm2 {
+	nvmem-cells = <&macaddr_wlan 1>;
+	nvmem-cell-names = "mac-address";
+	phy-handle = <&en8811h>;
+	status = "okay";
+};
+
+&hsgmii_pcs {
+	status = "okay";
+};
+
+&pcie0 {
+	status = "okay";
+
+	pcie@0,0 {
+		device_type = "pci";
+		reg = <0x0000 0 0 0 0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+
+		wifi@0,0 {
+			compatible = "pci14c3,7992";
+			reg = <0x0000 0 0 0 0>;
+
+			nvmem-cells = <&wifi_eeprom>;
+			nvmem-cell-names = "eeprom";
+		};
+	};
+};
+
+&pcie1 {
+	status = "okay";
+};
+
+&snfi {
+	status = "okay";
+};
+
+&spi_nand {
+	airoha,bmt;
+
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		bootloader@0 {
+			label = "bootloader";
+			reg = <0x00000000 0x00080000>;
+			read-only;
+		};
+
+		u-boot-env@80000 {
+			label = "u-boot-env";
+			reg = <0x00080000 0x00020000>;
+		};
+
+		factory@100000 {
+			label = "factory";
+			reg = <0x00100000 0x00400000>;
+			read-only;
+
+			nvmem-layout {
+				compatible = "fixed-layout";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				wifi_eeprom: eeprom@0 {
+					reg = <0x0 0x1e00>;
+				};
+
+				// Extract phy0.1 mac address
+				macaddr_wlan: macaddr@a {
+					compatible = "mac-base";
+					reg = <0xa 0x6>;
+					#nvmem-cell-cells = <1>;
+				};
+			};
+		};
+
+		tclinux@500000 {
+			label = "tclinux";
+			reg = <0x00500000 0x02800000>;
+		};
+
+		tclinux_slave@2d00000 {
+			compatible = "denx,fit";
+			label = "tclinux_slave";
+			reg = <0x02d00000 0x02800000>;
+			openwrt,fit-offset = <0x2100>;
+		};
+
+		rootfs_data@5500000 {
+			label = "rootfs_data";
+			reg = <0x05500000 0x00800000>;
+		};
+
+		art@6c80000 {
+			label = "art";
+			reg = <0x06c80000 0x00380000>;
+			read-only;
+		};
+	};
+};

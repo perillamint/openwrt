@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Enable the boot_try clean-up of the stock U-Boot (see
+# /etc/init.d/iptime-bootok).
+
+. /lib/functions.sh
+
+case "$(board_name)" in
+iptime,ring-be3600plus) ;;
+*) exit 0 ;;
+esac
+
+/etc/init.d/iptime-bootok enable
+
+exit 0
